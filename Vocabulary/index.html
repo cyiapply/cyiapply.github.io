@@ -2,13 +2,6 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <script>
-    try {
-      if (localStorage.getItem("owen-vocab-guide-seen") === "1") {
-        document.documentElement.classList.add("guide-seen");
-      }
-    } catch (error) { /* 讀不到時就當成第一次使用。 */ }
-  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4efe6">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -850,7 +843,7 @@
     </header>
 
     <section class="stage">
-      <div class="deck is-coaching" id="deck" data-coach="review">
+      <div class="deck" id="deck">
         <div class="shadow s2" aria-hidden="true"></div>
         <div class="shadow s1" aria-hidden="true"></div>
         <article class="card" id="card" tabindex="0">
@@ -891,7 +884,7 @@
             </div>
           </div>
         </article>
-        <div class="coach" id="coach" role="status" aria-live="polite">
+        <div class="coach" id="coach" role="status" aria-live="polite" hidden>
           <img class="coach-mark" id="markWrong" src="img/Wrong.png" alt="" aria-hidden="true">
           <img class="coach-mark" id="markCorrect" src="img/Correct.png" alt="" aria-hidden="true">
           <div class="coach-panel review" id="coachPanel">
@@ -932,8 +925,8 @@
     </section>
 
     <nav class="func-bar" id="funcBar" aria-label="功能列">
-      <button class="func-btn is-locked" id="importBtn" type="button" disabled title="先完成上方的引導">匯入</button>
-      <button class="func-btn is-locked" id="exportBtn" type="button" disabled title="先完成上方的引導">匯出</button>
+      <button class="func-btn is-locked" id="importBtn" type="button" disabled title="請先登入 Google">匯入</button>
+      <button class="func-btn is-locked" id="exportBtn" type="button" disabled title="請先登入 Google">匯出</button>
       <input id="importFile" class="import-file" type="file" accept=".txt,.json" tabindex="-1" aria-hidden="true">
       <p class="func-status" id="funcStatus" aria-live="polite"></p>
     </nav>
@@ -951,24 +944,6 @@
     </svg>
   </main>
 
-  <script>
-    if (document.documentElement.classList.contains("guide-seen")) {
-      ["importBtn", "exportBtn"].forEach((id) => {
-        const button = document.getElementById(id);
-        if (!button) return;
-        button.disabled = false;
-        button.classList.remove("is-locked");
-        button.removeAttribute("title");
-      });
-      const coach = document.getElementById("coach");
-      if (coach) coach.hidden = true;
-      const deck = document.getElementById("deck");
-      if (deck) {
-        deck.classList.remove("is-coaching");
-        deck.removeAttribute("data-coach");
-      }
-    }
-  </script>
   <script src="https://accounts.google.com/gsi/client"></script>
   <script src="src/vocab-import.js"></script>
   <script src="src/vocab-export.js"></script>
@@ -1136,37 +1111,41 @@
     let vocabSession = null;
     let vocabExport = null;
 
-    const GUIDE_SEEN_KEY = "owen-vocab-guide-seen";
-
-    function guideSeen() {
-      try {
-        return localStorage.getItem(GUIDE_SEEN_KEY) === "1";
-      } catch (error) {
-        return false;
-      }
-    }
-
-    let guideRecorded = guideSeen();
+    let guideGate = "pending";
 
     function markGuideSeen() {
       document.documentElement.classList.add("guide-seen");
-      if (guideRecorded) return;
-      guideRecorded = true;
-      try {
-        localStorage.setItem(GUIDE_SEEN_KEY, "1");
-      } catch (error) { /* 這次看完了，但瀏覽器沒能記下，下次會再引導一次。 */ }
     }
 
     function releaseGuides() {
+      guideGate = "open";
       markGuideSeen();
       if (vocabSession) vocabSession.releaseGuide();
       if (vocabExport) vocabExport.releaseGuide();
+    }
+
+    function startCoaching() {
+      guideGate = "coaching";
+      coachStep = 0;
+      document.documentElement.classList.remove("guide-seen");
+      ["importBtn", "exportBtn"].forEach((id) => {
+        const button = document.getElementById(id);
+        if (button) button.title = "先完成上方的引導";
+      });
+      paintCoach();
+    }
+
+    function openApp() {
+      guideGate = "open";
+      coachStep = -1;
+      markGuideSeen();
+      paintCoach();
     }
     let queue = [];
     let learned = [];
     let reviewMarks = 0;
     let busy = false;
-    let coachStep = guideSeen() ? -1 : 0;
+    let coachStep = -1;
     let pointerId = null;
     let startX = 0;
     let startY = 0;
@@ -1315,7 +1294,7 @@
     }
 
     function paintCoach() {
-      const step = COACH_STEPS[coachStep];
+      const step = guideGate === "coaching" ? COACH_STEPS[coachStep] : null;
       const active = Boolean(step);
       coach.hidden = !active;
       deck.classList.toggle("is-coaching", active);
@@ -1325,7 +1304,7 @@
         deck.classList.remove("is-reveal");
         setCoachExtras(null);
         setGuideFocus("");
-        if (vocabSession) releaseGuides();
+        if (guideGate === "open") releaseGuides();
         return;
       }
       deck.dataset.coach = step.tone;
@@ -1347,8 +1326,12 @@
     }
 
     function advanceCoach() {
+      if (guideGate !== "coaching") return;
       coachStep += 1;
-      if (coachStep >= COACH_STEPS.length) coachStep = -1;
+      if (coachStep >= COACH_STEPS.length) {
+        guideGate = "open";
+        coachStep = -1;
+      }
       paintCoach();
     }
 
@@ -1401,7 +1384,7 @@
         doneText.textContent = reviewMarks
           ? `學會 ${total} 張。途中有 ${reviewMarks} 次左滑，那些單字後來也都學會了。`
           : `學會 ${total} 張。這輪沒有需要再複習的單字。`;
-        if (vocabSession) releaseGuides();
+        if (guideGate === "open") releaseGuides();
         return;
       }
 
@@ -1502,7 +1485,7 @@
     }
 
     function fly(direction) {
-      if (coachStep >= 0 || busy || !queue.length) return;
+      if (guideGate !== "open" || busy || !queue.length) return;
       stopSpeech();
       busy = true;
       const known = direction > 0;
@@ -1570,7 +1553,13 @@
       const width = card.offsetWidth || 300;
       const threshold = Math.min(110, width * 0.26);
       const horizontal = Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy);
-      if (coachStep >= 0) {
+      if (guideGate === "pending") {
+        if (dragging) snapBack();
+        else {
+          card.classList.remove("is-dragging");
+          if (vocabSession) vocabSession.promptLogin();
+        }
+      } else if (coachStep >= 0) {
         const step = COACH_STEPS[coachStep];
         if (step.kind === "info" || step.kind === "reveal") {
           if (dragging) snapBack();
@@ -1630,6 +1619,13 @@
 
     window.addEventListener("keydown", (event) => {
       if (event.target.closest && event.target.closest("#coachNext")) return;
+      if (guideGate === "pending") {
+        if (event.key === "Enter" || event.key === " " || event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          if (vocabSession) vocabSession.promptLogin();
+        }
+        return;
+      }
       const coaching = coachStep >= 0 ? COACH_STEPS[coachStep] : null;
       if (coaching && (coaching.kind === "info" || coaching.kind === "reveal")) {
         if (event.key === "Enter" || event.key === " ") {
@@ -1689,10 +1685,12 @@
       render();
     }
 
-    const seenGuide = guideSeen();
     vocabSession = VocabImport.start({
       baseWords: BASE_WORDS,
-      guideReady: seenGuide,
+      onAccount(account) {
+        if (account.firstLogin) startCoaching();
+        else openApp();
+      },
       onBusy(busy) {
         if (vocabExport) vocabExport.setBusy(busy);
       },
@@ -1711,7 +1709,6 @@
     });
     let deckWords = vocabSession.words;
     vocabExport = VocabExport.start({
-      guideReady: seenGuide,
       getWords() { return deckWords; },
       getFileName() { return VocabImport.exportFileName(); }
     });

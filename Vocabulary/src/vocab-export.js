@@ -35,7 +35,7 @@ function start(options) {
     if (!button) return;
     button.disabled = locked || busy;
     button.classList.toggle("is-locked", locked);
-    if (locked) button.title = "先完成上方的引導";
+    if (locked) button.title = "請先登入 Google";
     else button.removeAttribute("title");
   }
 

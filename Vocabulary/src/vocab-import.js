@@ -959,6 +959,7 @@ function start(options) {
   let enrichToken = 0;
   const notify = typeof settings.onChange === "function" ? settings.onChange : function () {};
   const onBusy = typeof settings.onBusy === "function" ? settings.onBusy : function () {};
+  const onAccount = typeof settings.onAccount === "function" ? settings.onAccount : function () {};
   const importButton = document.getElementById("importBtn");
   const fileInput = document.getElementById("importFile");
   const status = document.getElementById("funcStatus");
@@ -987,7 +988,7 @@ function start(options) {
     if (!importButton) return;
     importButton.disabled = locked;
     importButton.classList.toggle("is-locked", locked);
-    if (locked) importButton.title = "先完成上方的引導";
+    if (locked) importButton.title = "請先登入 Google";
     else importButton.removeAttribute("title");
   }
 
@@ -1068,6 +1069,10 @@ function start(options) {
 
   if (importButton && fileInput) {
     importButton.addEventListener("click", () => {
+      if (!loggedIn()) {
+        afterAuth(openLoginPopup());
+        return;
+      }
       if (!guideReady) return;
       // 選檔必須在這次點擊裡立刻打開。登入視窗也要在同一次點擊發出；
       // 等檔案視窗關掉再登入，瀏覽器會把視窗擋住，而且關掉視窗時不會回報，讀取就會一直停住。
@@ -1206,11 +1211,49 @@ function start(options) {
     });
   }
 
+  const GUIDE_SEEN_PREFIX = "owen-vocab-guide-seen:";
+  const LEGACY_GUIDE_SEEN_KEY = "owen-vocab-guide-seen";
+  let accountDecided = false;
+
+  function guideSeenKey(email) {
+    return `${GUIDE_SEEN_PREFIX}${email}`;
+  }
+
+  function priorUse(email, result) {
+    try {
+      if (email && localStorage.getItem(guideSeenKey(email)) === "1") return true;
+      if (localStorage.getItem(LEGACY_GUIDE_SEEN_KEY) === "1") {
+        if (!email) return true;
+        localStorage.setItem(guideSeenKey(email), "1");
+        localStorage.removeItem(LEGACY_GUIDE_SEEN_KEY);
+        return true;
+      }
+    } catch (error) { /* 讀不到時改看這個帳號有沒有單字卡。 */ }
+    if (result && (result.sheetId || result.localCount || result.remoteCount)) {
+      try { if (email) localStorage.setItem(guideSeenKey(email), "1"); } catch (error) { /* 下次仍可從單字卡判斷。 */ }
+      return true;
+    }
+    return false;
+  }
+
+  function rememberGuide(email) {
+    if (!email) return;
+    try { localStorage.setItem(guideSeenKey(email), "1"); } catch (error) { /* 下次登入會再看一次引導。 */ }
+  }
+
   function openLoginPopup() {
     if (tokenWait && tokenWait.prompt !== "none" && pendingLogin) return pendingLogin;
     setStatus("請登入 Google 帳號，才能使用這個帳號的單字卡。");
     pendingLogin = requestToken("").catch(() => {});
     return pendingLogin;
+  }
+
+  function reportAccount(email, result) {
+    if (accountDecided) return;
+    accountDecided = true;
+    let firstLogin = true;
+    try { firstLogin = !priorUse(email, result); } catch (error) { firstLogin = true; }
+    try { onAccount({ email: email || "", firstLogin }); } catch (error) { /* 頁面仍可繼續。 */ }
   }
 
   function afterAuth(loginPromise) {
@@ -1219,15 +1262,17 @@ function start(options) {
         try { await loginPromise; } catch (error) { /* 下面依有沒有登入來說明。 */ }
       }
       if (!loggedIn()) {
-        setStatus("還沒登入 Google。匯入單字時會再請你登入。");
+        setStatus("還沒登入 Google。點一下卡片會再請你登入。");
         return;
       }
+      let result = null;
       try {
         setStatus("正在讀取這個帳號的單字卡…");
-        await loadAccountDeckOnce();
+        result = await loadAccountDeckOnce();
       } catch (error) {
         setStatus("這個帳號的單字卡暫時讀不到，稍後匯入時會再試一次。");
       }
+      reportAccount(accountEmail, result);
     })();
     run.then(() => repairDeck());
     return run;
@@ -1235,16 +1280,17 @@ function start(options) {
 
   function startLoginOnLoad() {
     if (!(GOOGLE_CLIENT_ID && googleReady())) return;
-    const run = (async () => {
-      if (!loggedIn()) {
-        try { await requestToken("none"); }
-        catch (error) { /* 沒有可沿用的授權，接著開登入視窗。 */ }
-      }
-      if (loggedIn()) return afterAuth(null);
-      if (tokenWait && tokenWait.prompt !== "none") return;
-      return afterAuth(openLoginPopup());
-    })();
-    return run;
+    if (loggedIn()) {
+      afterAuth(null);
+      return;
+    }
+    afterAuth(openLoginPopup());
+  }
+
+  function promptLogin() {
+    if (!(GOOGLE_CLIENT_ID && googleReady()) || loggedIn()) return;
+    if (tokenWait && tokenWait.prompt !== "none") return;
+    afterAuth(openLoginPopup());
   }
 
   setGuideLock(!guideReady);
@@ -1254,12 +1300,10 @@ function start(options) {
     if (guideReady) return;
     guideReady = true;
     setGuideLock(false);
-    if (!(GOOGLE_CLIENT_ID && googleReady()) || loggedIn()) return;
-    // 頁面載入時的登入視窗若被瀏覽器擋住，這次點擊要立刻再開一次。
-    afterAuth(openLoginPopup());
+    rememberGuide(accountEmail);
   }
 
-  return { words: deckWords, releaseGuide };
+  return { words: deckWords, releaseGuide, promptLogin };
 
   async function repairDeck() {
     const pending = deckWords.filter(isIncomplete);
