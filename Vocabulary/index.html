@@ -116,7 +116,7 @@
     }
 
     .size-tabs {
-      flex: none;
+      margin-top: 12px;
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 6px;
@@ -946,6 +946,11 @@
         <p class="count" id="count">學會 0 · 待複習 0</p>
       </div>
       <div class="bar" aria-hidden="true"><span id="barFill"></span></div>
+      <div class="size-tabs" id="sizeTabs" role="tablist" aria-label="每輪單字數量">
+        <button class="size-tab is-active" type="button" role="tab" data-size="25" aria-selected="true" aria-label="25 個">25</button>
+        <button class="size-tab" type="button" role="tab" data-size="30" aria-selected="false" aria-label="30 個">30</button>
+        <button class="size-tab" type="button" role="tab" data-size="50" aria-selected="false" aria-label="50 個">50</button>
+      </div>
     </header>
 
     <section class="stage">
@@ -1028,11 +1033,6 @@
         <p id="doneText"></p>
         <button class="again" id="again" type="button">再練一輪</button>
       </section>
-      <div class="size-tabs" id="sizeTabs" role="tablist" aria-label="每輪單字數量">
-        <button class="size-tab is-active" type="button" role="tab" data-size="25" aria-selected="true" aria-label="25 個">25</button>
-        <button class="size-tab" type="button" role="tab" data-size="30" aria-selected="false" aria-label="30 個">30</button>
-        <button class="size-tab" type="button" role="tab" data-size="50" aria-selected="false" aria-label="50 個">50</button>
-      </div>
     </section>
 
     <nav class="func-bar" id="funcBar" aria-label="功能列">
