@@ -28,7 +28,7 @@ function start(options) {
   const status = document.getElementById("funcStatus");
   const getWords = typeof settings.getWords === "function" ? settings.getWords : function () { return []; };
   const getFileName = typeof settings.getFileName === "function" ? settings.getFileName : function () { return "單字卡.json"; };
-  let guideReady = false;
+  let guideReady = Boolean(settings.guideReady);
   let busy = false;
 
   function setLocked(locked) {
@@ -63,7 +63,7 @@ function start(options) {
     });
   }
 
-  setLocked(true);
+  setLocked(!guideReady);
   return { releaseGuide, setBusy };
 }
 

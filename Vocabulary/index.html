@@ -2,6 +2,13 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
+  <script>
+    try {
+      if (localStorage.getItem("owen-vocab-guide-seen") === "1") {
+        document.documentElement.classList.add("guide-seen");
+      }
+    } catch (error) { /* 讀不到時就當成第一次使用。 */ }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4efe6">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -698,6 +705,25 @@
       box-shadow: none;
     }
 
+    html.guide-seen #coach,
+    html.guide-seen #guideArrow {
+      display: none !important;
+    }
+
+    html.guide-seen .deck.is-coaching .tap-hint {
+      visibility: visible;
+    }
+
+    html.guide-seen .func-btn.is-locked,
+    html.guide-seen .func-btn.is-locked:hover,
+    html.guide-seen .func-btn.is-locked:focus-visible,
+    html.guide-seen .func-btn.is-locked:disabled {
+      filter: none;
+      opacity: 1;
+      cursor: pointer;
+      background: #fff8ef;
+    }
+
     .func-btn.is-guide,
     .func-btn.is-locked.is-guide,
     .func-btn.is-locked.is-guide:hover,
@@ -925,6 +951,24 @@
     </svg>
   </main>
 
+  <script>
+    if (document.documentElement.classList.contains("guide-seen")) {
+      ["importBtn", "exportBtn"].forEach((id) => {
+        const button = document.getElementById(id);
+        if (!button) return;
+        button.disabled = false;
+        button.classList.remove("is-locked");
+        button.removeAttribute("title");
+      });
+      const coach = document.getElementById("coach");
+      if (coach) coach.hidden = true;
+      const deck = document.getElementById("deck");
+      if (deck) {
+        deck.classList.remove("is-coaching");
+        deck.removeAttribute("data-coach");
+      }
+    }
+  </script>
   <script src="https://accounts.google.com/gsi/client"></script>
   <script src="src/vocab-import.js"></script>
   <script src="src/vocab-export.js"></script>
@@ -1092,7 +1136,29 @@
     let vocabSession = null;
     let vocabExport = null;
 
+    const GUIDE_SEEN_KEY = "owen-vocab-guide-seen";
+
+    function guideSeen() {
+      try {
+        return localStorage.getItem(GUIDE_SEEN_KEY) === "1";
+      } catch (error) {
+        return false;
+      }
+    }
+
+    let guideRecorded = guideSeen();
+
+    function markGuideSeen() {
+      document.documentElement.classList.add("guide-seen");
+      if (guideRecorded) return;
+      guideRecorded = true;
+      try {
+        localStorage.setItem(GUIDE_SEEN_KEY, "1");
+      } catch (error) { /* 這次看完了，但瀏覽器沒能記下，下次會再引導一次。 */ }
+    }
+
     function releaseGuides() {
+      markGuideSeen();
       if (vocabSession) vocabSession.releaseGuide();
       if (vocabExport) vocabExport.releaseGuide();
     }
@@ -1100,7 +1166,7 @@
     let learned = [];
     let reviewMarks = 0;
     let busy = false;
-    let coachStep = 0;
+    let coachStep = guideSeen() ? -1 : 0;
     let pointerId = null;
     let startX = 0;
     let startY = 0;
@@ -1623,8 +1689,10 @@
       render();
     }
 
+    const seenGuide = guideSeen();
     vocabSession = VocabImport.start({
       baseWords: BASE_WORDS,
+      guideReady: seenGuide,
       onBusy(busy) {
         if (vocabExport) vocabExport.setBusy(busy);
       },
@@ -1643,6 +1711,7 @@
     });
     let deckWords = vocabSession.words;
     vocabExport = VocabExport.start({
+      guideReady: seenGuide,
       getWords() { return deckWords; },
       getFileName() { return VocabImport.exportFileName(); }
     });

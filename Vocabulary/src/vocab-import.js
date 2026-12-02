@@ -963,7 +963,7 @@ function start(options) {
   const fileInput = document.getElementById("importFile");
   const status = document.getElementById("funcStatus");
   let sheetLink = "";
-  let guideReady = false;
+  let guideReady = Boolean(settings.guideReady);
   let pendingLogin = null;
 
   function loggedIn() {
@@ -1206,28 +1206,57 @@ function start(options) {
     });
   }
 
-  setGuideLock(true);
+  function openLoginPopup() {
+    if (tokenWait && tokenWait.prompt !== "none" && pendingLogin) return pendingLogin;
+    setStatus("請登入 Google 帳號，才能使用這個帳號的單字卡。");
+    pendingLogin = requestToken("").catch(() => {});
+    return pendingLogin;
+  }
+
+  function afterAuth(loginPromise) {
+    const run = (async () => {
+      if (loginPromise) {
+        try { await loginPromise; } catch (error) { /* 下面依有沒有登入來說明。 */ }
+      }
+      if (!loggedIn()) {
+        setStatus("還沒登入 Google。匯入單字時會再請你登入。");
+        return;
+      }
+      try {
+        setStatus("正在讀取這個帳號的單字卡…");
+        await loadAccountDeckOnce();
+      } catch (error) {
+        setStatus("這個帳號的單字卡暫時讀不到，稍後匯入時會再試一次。");
+      }
+    })();
+    run.then(() => repairDeck());
+    return run;
+  }
+
+  function startLoginOnLoad() {
+    if (!(GOOGLE_CLIENT_ID && googleReady())) return;
+    const run = (async () => {
+      if (!loggedIn()) {
+        try { await requestToken("none"); }
+        catch (error) { /* 沒有可沿用的授權，接著開登入視窗。 */ }
+      }
+      if (loggedIn()) return afterAuth(null);
+      if (tokenWait && tokenWait.prompt !== "none") return;
+      return afterAuth(openLoginPopup());
+    })();
+    return run;
+  }
+
+  setGuideLock(!guideReady);
+  startLoginOnLoad();
 
   function releaseGuide() {
     if (guideReady) return;
     guideReady = true;
     setGuideLock(false);
-    // 要在「知道了」這次點擊裡立刻開登入視窗。延後呼叫會被瀏覽器擋住。
-    const login = (async () => {
-      if (!(GOOGLE_CLIENT_ID && googleReady())) return;
-      try {
-        if (!loggedIn()) {
-          setStatus("請登入 Google 帳號，才能使用這個帳號的單字卡。");
-          await requestToken("");
-        }
-        setStatus("正在讀取這個帳號的單字卡…");
-        await loadAccountDeckOnce();
-      } catch (error) {
-        if (!loggedIn()) setStatus("還沒登入 Google。匯入單字時會再請你登入。");
-        else setStatus("這個帳號的單字卡暫時讀不到，稍後匯入時會再試一次。");
-      }
-    })();
-    login.then(() => repairDeck());
+    if (!(GOOGLE_CLIENT_ID && googleReady()) || loggedIn()) return;
+    // 頁面載入時的登入視窗若被瀏覽器擋住，這次點擊要立刻再開一次。
+    afterAuth(openLoginPopup());
   }
 
   return { words: deckWords, releaseGuide };
