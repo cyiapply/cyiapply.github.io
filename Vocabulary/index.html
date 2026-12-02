@@ -102,14 +102,54 @@
     .stage {
       flex: 1;
       min-height: 0;
-      display: grid;
-      place-items: center;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
 
     .deck {
       position: relative;
       width: 100%;
-      height: min(100%, 580px);
+      flex: 1 1 0;
+      min-height: 240px;
+      max-height: 580px;
+    }
+
+    .size-tabs {
+      flex: none;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 6px;
+      border-radius: 999px;
+      background: rgba(255, 253, 249, 0.9);
+      border: 1px solid var(--line);
+    }
+
+    .size-tab {
+      min-height: 44px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+    }
+
+    .size-tab:hover,
+    .size-tab:focus-visible {
+      background: #fff;
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(31, 122, 77, 0.16);
+    }
+
+    .size-tab.is-active,
+    .size-tab.is-active:hover,
+    .size-tab.is-active:focus-visible {
+      background: var(--learn);
+      color: #fff;
+      box-shadow: none;
     }
 
     .shadow {
@@ -135,8 +175,11 @@
     }
 
     .card {
-      position: relative;
+      position: absolute;
       z-index: 1;
+      top: 0;
+      right: 0;
+      left: 0;
       height: calc(100% - 28px);
       padding: 28px 24px 24px;
       border: 1px solid rgba(80, 52, 24, 0.08);
@@ -820,12 +863,16 @@
     }
 
     .done {
+      flex: 1;
       width: 100%;
+      min-height: 0;
       padding: 36px 24px;
       border-radius: 28px;
       background: var(--card);
       box-shadow: var(--shadow);
       text-align: center;
+      display: grid;
+      align-content: center;
     }
 
     .done h2 {
@@ -896,7 +943,7 @@
     <header>
       <div class="top-row">
         <h1>單字卡</h1>
-        <p class="count" id="count">學會 0/8 · 待複習 0</p>
+        <p class="count" id="count">學會 0 · 待複習 0</p>
       </div>
       <div class="bar" aria-hidden="true"><span id="barFill"></span></div>
     </header>
@@ -954,7 +1001,7 @@
                 <p class="coach-title" id="coachTitle">不熟悉</p>
               </div>
             </div>
-            <p class="coach-text" id="coachText">往左滑這張卡片。還不熟的單字會再出現。</p>
+            <p class="coach-text" id="coachText">往左滑這張卡片。這張就記成待複習。</p>
             <div class="coach-pills" id="coachPills" hidden><span>.txt</span><span>.json</span></div>
             <div class="coach-recipe" id="coachRecipe" hidden>
               <div><span>單字</span><strong>reasonably</strong></div>
@@ -981,6 +1028,11 @@
         <p id="doneText"></p>
         <button class="again" id="again" type="button">再練一輪</button>
       </section>
+      <div class="size-tabs" id="sizeTabs" role="tablist" aria-label="每輪單字數量">
+        <button class="size-tab is-active" type="button" role="tab" data-size="25" aria-selected="true" aria-label="25 個">25</button>
+        <button class="size-tab" type="button" role="tab" data-size="30" aria-selected="false" aria-label="30 個">30</button>
+        <button class="size-tab" type="button" role="tab" data-size="50" aria-selected="false" aria-label="50 個">50</button>
+      </div>
     </section>
 
     <nav class="func-bar" id="funcBar" aria-label="功能列">
@@ -1083,7 +1135,7 @@
         nudge: "←",
         kicker: "先試一次",
         title: "不熟悉",
-        text: "往左滑這張卡片。還不熟的單字會再出現。"
+        text: "往左滑這張卡片。這張就記成待複習。"
       },
       {
         tone: "learn",
@@ -1207,9 +1259,12 @@
       hideLogin();
       paintCoach();
     }
+    const SESSION_SIZES = [25, 30, 50];
+    let sessionSize = 25;
+    let sessionWords = [];
     let queue = [];
     let learned = [];
-    let reviewMarks = 0;
+    let toReview = [];
     let busy = false;
     let coachStep = -1;
     let pointerId = null;
@@ -1266,17 +1321,55 @@
       else start();
     }
 
-    function freshQueue() {
-      return deckWords.map((item, index) => ({ ...item, id: index, review: false }));
+    function shuffleWords(list) {
+      const copy = list.slice();
+      for (let index = copy.length - 1; index > 0; index -= 1) {
+        const swap = Math.floor(Math.random() * (index + 1));
+        const current = copy[index];
+        copy[index] = copy[swap];
+        copy[swap] = current;
+      }
+      return copy;
+    }
+
+    function beginRound() {
+      const count = Math.min(sessionSize, deckWords.length);
+      sessionWords = shuffleWords(deckWords).slice(0, count);
+      queue = sessionWords.map((item, index) => ({ ...item, id: index, review: false }));
+      learned = [];
+      toReview = [];
+      busy = false;
+      clearMotion();
+      render();
     }
 
     function resetDeck() {
-      queue = freshQueue();
-      learned = [];
-      reviewMarks = 0;
-      busy = false;
       coachStep = -1;
+      beginRound();
+    }
+
+    function roundUntouched() {
+      return learned.length === 0 && toReview.length === 0 && queue.length === sessionWords.length;
+    }
+
+    function absorbAddedWords(added) {
+      if (roundUntouched()) {
+        beginRound();
+        return;
+      }
+      const have = new Set(sessionWords.map((item) => VocabImport.wordKey(item.word)));
+      const room = Math.max(0, sessionSize - sessionWords.length);
+      const extras = shuffleWords(added).filter((item) => !have.has(VocabImport.wordKey(item.word))).slice(0, room);
+      if (!extras.length) {
+        render();
+        return;
+      }
+      const startId = sessionWords.length;
+      sessionWords = sessionWords.concat(extras);
+      const cards = extras.map((item, index) => ({ ...item, id: startId + index, review: false }));
+      queue = cards.concat(queue);
       clearMotion();
+      busy = false;
       render();
     }
 
@@ -1432,11 +1525,11 @@
 
     function render() {
       stopSpeech();
-      const total = deckWords.length;
+      const total = sessionWords.length;
       const learnedCount = learned.length;
-      const waiting = queue.filter((item) => item.review).length;
-      countEl.textContent = `學會 ${learnedCount}/${total} · 待複習 ${waiting}`;
-      barFill.style.width = `${(learnedCount / total) * 100}%`;
+      const reviewCount = toReview.length;
+      countEl.textContent = `學會 ${learnedCount} · 待複習 ${reviewCount}`;
+      barFill.style.width = total ? `${((learnedCount + reviewCount) / total) * 100}%` : "0%";
 
       if (!queue.length) {
         coachStep = -1;
@@ -1447,9 +1540,9 @@
         deck.classList.remove("is-coaching", "is-reveal");
         deck.hidden = true;
         done.hidden = false;
-        doneText.textContent = reviewMarks
-          ? `學會 ${total} 張。途中有 ${reviewMarks} 次左滑，那些單字後來也都學會了。`
-          : `學會 ${total} 張。這輪沒有需要再複習的單字。`;
+        doneText.textContent = reviewCount
+          ? `這輪 ${total} 張。學會 ${learnedCount} 張，待複習 ${reviewCount} 張。`
+          : `這輪 ${total} 張都學會了。`;
         if (guideGate === "open") releaseGuides();
         return;
       }
@@ -1534,8 +1627,7 @@
         learned.push(current);
       } else {
         current.review = true;
-        reviewMarks += 1;
-        queue.push(current);
+        toReview.push(current);
       }
       clearMotion();
       card.style.transition = "none";
@@ -1681,7 +1773,7 @@
     window.addEventListener("resize", () => placeGuideArrow());
 
     window.addEventListener("keydown", (event) => {
-      if (event.target.closest && event.target.closest("#coachNext")) return;
+      if (event.target.closest && (event.target.closest("#coachNext") || event.target.closest("#sizeTabs"))) return;
       if (guideGate === "pending") {
         if (event.key === "Enter" || event.key === " " || event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
@@ -1732,20 +1824,22 @@
       };
       queue.forEach(apply);
       learned.forEach(apply);
+      toReview.forEach(apply);
     }
 
-    function showImportedCards(added) {
-      if (!added.length) return;
-      const cards = added.map((item) => ({
-        ...item,
-        id: deckWords.indexOf(item),
-        review: false
-      }));
-      queue = cards.concat(queue);
-      clearMotion();
-      busy = false;
-      render();
-    }
+    document.querySelectorAll(".size-tab").forEach((button) => {
+      button.addEventListener("click", () => {
+        const size = Number(button.dataset.size);
+        if (!SESSION_SIZES.includes(size) || size === sessionSize) return;
+        sessionSize = size;
+        document.querySelectorAll(".size-tab").forEach((tab) => {
+          const active = Number(tab.dataset.size) === sessionSize;
+          tab.classList.toggle("is-active", active);
+          tab.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        beginRound();
+      });
+    });
 
     document.getElementById("loginGo").addEventListener("click", () => {
       if (vocabSession) vocabSession.promptLogin();
@@ -1764,7 +1858,7 @@
         const added = event.added || [];
         if (added.length) {
           syncQueuesFromDeck();
-          showImportedCards(added);
+          absorbAddedWords(added);
           return;
         }
         if (!event.refresh) return;
@@ -1779,8 +1873,7 @@
       getFileName() { return VocabImport.exportFileName(); }
     });
 
-    queue = freshQueue();
-    render();
+    beginRound();
   </script>
 </body>
 </html>
