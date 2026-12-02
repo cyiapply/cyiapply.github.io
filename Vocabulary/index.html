@@ -717,6 +717,57 @@
       background: #fff8ef;
     }
 
+    .login-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: rgba(36, 28, 22, 0.34);
+    }
+
+    .login-panel {
+      width: min(100%, 360px);
+      padding: 28px 24px 22px;
+      border-radius: 28px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+
+    .login-kicker {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      letter-spacing: 0.08em;
+    }
+
+    .login-panel h2 {
+      margin: 8px 0 0;
+      font-family: Fraunces, "Noto Sans TC", serif;
+      font-size: 1.8rem;
+    }
+
+    .login-panel p {
+      margin: 10px 0 0;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .login-go {
+      width: 100%;
+      margin-top: 18px;
+      min-height: 46px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--learn);
+      color: #fff;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+    }
+
     .func-btn.is-guide,
     .func-btn.is-locked.is-guide,
     .func-btn.is-locked.is-guide:hover,
@@ -833,6 +884,14 @@
   </style>
 </head>
 <body>
+  <div class="login-gate" id="loginGate" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+    <div class="login-panel">
+      <p class="login-kicker">單字卡</p>
+      <h2 id="loginTitle">登入 Google</h2>
+      <p id="loginText">登入後才能使用這個帳號的單字卡。</p>
+      <button class="login-go" id="loginGo" type="button">登入</button>
+    </div>
+  </div>
   <main class="app">
     <header>
       <div class="top-row">
@@ -1127,6 +1186,7 @@
     function startCoaching() {
       guideGate = "coaching";
       coachStep = 0;
+      hideLogin();
       document.documentElement.classList.remove("guide-seen");
       ["importBtn", "exportBtn"].forEach((id) => {
         const button = document.getElementById(id);
@@ -1135,10 +1195,16 @@
       paintCoach();
     }
 
+    function hideLogin() {
+      const gate = document.getElementById("loginGate");
+      if (gate) gate.hidden = true;
+    }
+
     function openApp() {
       guideGate = "open";
       coachStep = -1;
       markGuideSeen();
+      hideLogin();
       paintCoach();
     }
     let queue = [];
@@ -1555,10 +1621,7 @@
       const horizontal = Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy);
       if (guideGate === "pending") {
         if (dragging) snapBack();
-        else {
-          card.classList.remove("is-dragging");
-          if (vocabSession) vocabSession.promptLogin();
-        }
+        else card.classList.remove("is-dragging");
       } else if (coachStep >= 0) {
         const step = COACH_STEPS[coachStep];
         if (step.kind === "info" || step.kind === "reveal") {
@@ -1622,7 +1685,6 @@
       if (guideGate === "pending") {
         if (event.key === "Enter" || event.key === " " || event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
-          if (vocabSession) vocabSession.promptLogin();
         }
         return;
       }
@@ -1684,6 +1746,10 @@
       busy = false;
       render();
     }
+
+    document.getElementById("loginGo").addEventListener("click", () => {
+      if (vocabSession) vocabSession.promptLogin();
+    });
 
     vocabSession = VocabImport.start({
       baseWords: BASE_WORDS,

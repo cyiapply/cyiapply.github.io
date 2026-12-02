@@ -963,7 +963,6 @@ function start(options) {
   const importButton = document.getElementById("importBtn");
   const fileInput = document.getElementById("importFile");
   const status = document.getElementById("funcStatus");
-  let sheetLink = "";
   let guideReady = Boolean(settings.guideReady);
   let pendingLogin = null;
 
@@ -974,14 +973,6 @@ function start(options) {
   function setStatus(text) {
     if (!status) return;
     status.textContent = text;
-    if (!sheetLink) return;
-    status.append(" ");
-    const link = document.createElement("a");
-    link.href = sheetLink;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = "開啟試算表";
-    status.append(link);
   }
 
   function setGuideLock(locked) {
@@ -1027,7 +1018,6 @@ function start(options) {
       const records = rowsToRecords(await readSheetRows(sheet.id));
       remoteCount = records.length;
       added.push(...mergeRecords(deckWords, records));
-      sheetLink = `https://docs.google.com/spreadsheets/d/${sheet.id}`;
     }
     let stored = false;
     try { stored = rememberImported(); } catch (error) { stored = false; }
@@ -1062,7 +1052,6 @@ function start(options) {
     const records = rowsToRecords(await readSheetRows(sheet.id));
     const added = mergeRecords(deckWords, records);
     try { rememberImported(); } catch (error) { /* 試算表仍是主要儲存。 */ }
-    sheetLink = `https://docs.google.com/spreadsheets/d/${sheet.id}`;
     notify({ added, refresh: added.length === 0 });
     return records.length;
   }
@@ -1175,7 +1164,6 @@ function start(options) {
         setStatus("正在把補完的單字存進 Google 試算表…");
         try {
           const saved = await saveRecordsToSheet(records);
-          if (saved && saved.url) sheetLink = saved.url;
           notes.push(`已把補完的 ${records.length} 筆存進「${saved.title}」。`);
           try { await loadSheet(); } catch (error) { /* 這次寫入的單字已經在卡組裡。 */ }
         } catch (error) {
@@ -1262,7 +1250,7 @@ function start(options) {
         try { await loginPromise; } catch (error) { /* 下面依有沒有登入來說明。 */ }
       }
       if (!loggedIn()) {
-        setStatus("還沒登入 Google。點一下卡片會再請你登入。");
+        setStatus("還沒登入 Google。請在登入視窗完成。");
         return;
       }
       let result = null;
@@ -1329,8 +1317,7 @@ function start(options) {
     }
     if (accessToken && Date.now() < tokenExpiresAt && importedWords.length && (totals.phoneticFilled || totals.meaningFilled || totals.exampleFilled)) {
       try {
-        const saved = await saveRecordsToSheet(importedWords);
-        if (saved && saved.url) sheetLink = saved.url;
+        await saveRecordsToSheet(importedWords);
       } catch (error) { /* 本機已存，下次匯入會再寫入試算表。 */ }
     }
     const notes = [];
