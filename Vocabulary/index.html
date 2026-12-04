@@ -152,6 +152,13 @@
       box-shadow: none;
     }
 
+    .size-tabs.is-guide {
+      background: #fff;
+      border-color: var(--learn);
+      box-shadow: 0 0 0 3px rgba(31, 122, 77, 0.28);
+      animation: guide-pulse 1.4s ease-in-out infinite;
+    }
+
     .shadow {
       position: absolute;
       left: 50%;
@@ -1021,7 +1028,7 @@
   "meaning": "豐富的"
 }</pre>
             <div class="coach-actions">
-              <div class="coach-dots" id="coachDots" aria-hidden="true"><span class="is-current"></span><span></span><span></span><span></span><span></span><span></span></div>
+              <div class="coach-dots" id="coachDots" aria-hidden="true"><span class="is-current"></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
               <button class="coach-next" id="coachNext" type="button" hidden>下一步</button>
             </div>
           </div>
@@ -1160,6 +1167,16 @@
         kicker: "就是這樣",
         title: "例句",
         text: "中文和例句出現了。",
+        nextLabel: "下一步"
+      },
+      {
+        kind: "info",
+        tone: "info",
+        direction: null,
+        target: "size",
+        kicker: "每一回合",
+        title: "單字池",
+        text: "從單字池挑出 25、30 或 50 個。學會加上待複習，就是這一輪的張數。",
         nextLabel: "下一步"
       },
       {
@@ -1419,7 +1436,13 @@
         arrow.setAttribute("hidden", "");
         return;
       }
-      const button = document.getElementById(guideTarget === "import" ? "importBtn" : "exportBtn");
+      const button = guideTarget === "import"
+        ? document.getElementById("importBtn")
+        : guideTarget === "export"
+          ? document.getElementById("exportBtn")
+          : guideTarget === "size"
+            ? document.getElementById("sizeTabs")
+            : null;
       const app = document.querySelector(".app");
       if (!button || !app || coach.hidden) {
         arrow.setAttribute("hidden", "");
@@ -1428,16 +1451,28 @@
       const appBox = app.getBoundingClientRect();
       const panelBox = coachPanel.getBoundingClientRect();
       const buttonBox = button.getBoundingClientRect();
+      const pointingUp = guideTarget === "size";
       const fromLeft = guideTarget === "import";
-      const startX = (fromLeft ? panelBox.left + panelBox.width * 0.24 : panelBox.right - panelBox.width * 0.24) - appBox.left;
-      const startY = panelBox.bottom - appBox.top - 1;
-      const tipX = buttonBox.left + buttonBox.width / 2 - appBox.left;
-      const tipY = buttonBox.top - appBox.top + 3;
-      const pad = 34;
-      const minX = Math.min(startX, tipX) - pad;
-      const minY = Math.min(startY, tipY) - 16;
-      const width = Math.max(56, Math.abs(tipX - startX) + pad * 2);
-      const height = Math.max(42, Math.abs(tipY - startY) + 28);
+      const startX = (pointingUp
+        ? panelBox.right - 36
+        : (fromLeft ? panelBox.left + panelBox.width * 0.24 : panelBox.right - panelBox.width * 0.24)) - appBox.left;
+      const startY = (pointingUp ? panelBox.top + 2 : panelBox.bottom - 1) - appBox.top;
+      const tipX = (pointingUp
+        ? buttonBox.right - Math.min(54, buttonBox.width / 6)
+        : buttonBox.left + buttonBox.width / 2) - appBox.left;
+      const tipY = (pointingUp ? buttonBox.bottom - 2 : buttonBox.top + 3) - appBox.top;
+      const dx = tipX - startX;
+      const dy = tipY - startY;
+      const bend = pointingUp ? 18 : (fromLeft ? -28 : 28);
+      const c1x = startX + dx * (pointingUp ? 0.22 : 0.15) + bend;
+      const c1y = pointingUp ? startY + dy * 0.36 : startY + Math.max(12, dy * 0.42);
+      const c2x = tipX + bend * (pointingUp ? 0.35 : 0.2);
+      const c2y = pointingUp ? tipY - dy * 0.28 : tipY - Math.max(14, dy * 0.48);
+      const pad = 28;
+      const minX = Math.min(startX, tipX, c1x, c2x) - pad;
+      const minY = Math.min(startY, tipY, c1y, c2y) - pad;
+      const width = Math.max(56, Math.max(startX, tipX, c1x, c2x) + pad - minX);
+      const height = Math.max(42, Math.max(startY, tipY, c1y, c2y) + pad - minY);
       arrow.style.left = `${minX}px`;
       arrow.style.top = `${minY}px`;
       arrow.style.width = `${width}px`;
@@ -1447,15 +1482,12 @@
       const y1 = startY - minY;
       const x2 = tipX - minX;
       const y2 = tipY - minY;
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const bend = fromLeft ? -28 : 28;
-      const c1x = x1 + dx * 0.15 + bend;
-      const c1y = y1 + Math.max(12, dy * 0.42);
-      const c2x = x2 + bend * 0.2;
-      const c2y = y2 - Math.max(14, dy * 0.48);
-      shaft.setAttribute("d", `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`);
-      const angle = Math.atan2(y2 - c2y, x2 - c2x);
+      const bendX = c1x - minX;
+      const bendY = c1y - minY;
+      const bend2X = c2x - minX;
+      const bend2Y = c2y - minY;
+      shaft.setAttribute("d", `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${bendX.toFixed(1)} ${bendY.toFixed(1)}, ${bend2X.toFixed(1)} ${bend2Y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`);
+      const angle = Math.atan2(y2 - bend2Y, x2 - bend2X);
       const spread = 0.7;
       const hx1 = x2 - 17 * Math.cos(angle - spread);
       const hy1 = y2 - 17 * Math.sin(angle - spread);
@@ -1468,10 +1500,12 @@
     function setGuideFocus(target) {
       const importButton = document.getElementById("importBtn");
       const exportButton = document.getElementById("exportBtn");
+      const sizeTabs = document.getElementById("sizeTabs");
       if (importButton) importButton.classList.toggle("is-guide", target === "import");
       if (exportButton) exportButton.classList.toggle("is-guide", target === "export");
+      if (sizeTabs) sizeTabs.classList.toggle("is-guide", target === "size");
       guideTarget = target || "";
-      const button = target === "import" ? importButton : target === "export" ? exportButton : null;
+      const button = target === "import" ? importButton : target === "export" ? exportButton : target === "size" ? sizeTabs : null;
       if (button) button.scrollIntoView({ block: "nearest" });
       requestAnimationFrame(() => placeGuideArrow());
     }
@@ -1866,6 +1900,7 @@
 
     document.querySelectorAll(".size-tab").forEach((button) => {
       button.addEventListener("click", () => {
+        if (guideGate === "coaching") return;
         const size = Number(button.dataset.size);
         if (!SESSION_SIZES.includes(size) || size === sessionSize) return;
         sessionSize = size;
