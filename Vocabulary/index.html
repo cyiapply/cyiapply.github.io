@@ -1332,15 +1332,35 @@
       return copy;
     }
 
+    let roundSettled = false;
+
     function beginRound() {
+      roundSettled = false;
       const count = Math.min(sessionSize, deckWords.length);
-      sessionWords = shuffleWords(deckWords).slice(0, count);
+      sessionWords = VocabImport.pickByReviewCount(deckWords, count);
       queue = sessionWords.map((item, index) => ({ ...item, id: index, review: false }));
       learned = [];
       toReview = [];
       busy = false;
       clearMotion();
       render();
+    }
+
+    function commitFinishedRound() {
+      if (roundSettled || queue.length) return;
+      roundSettled = true;
+      if (!vocabSession || (!learned.length && !toReview.length)) return;
+      const byKey = new Map(deckWords.map((item) => [VocabImport.wordKey(item.word), item]));
+      const updates = [];
+      learned.forEach((card) => {
+        const source = byKey.get(VocabImport.wordKey(card.word)) || card;
+        updates.push({ word: card.word, reviewCount: VocabImport.nextReviewCount(source.reviewCount, true) });
+      });
+      toReview.forEach((card) => {
+        const source = byKey.get(VocabImport.wordKey(card.word)) || card;
+        updates.push({ word: card.word, reviewCount: VocabImport.nextReviewCount(source.reviewCount, false) });
+      });
+      vocabSession.applyReviewCounts(updates);
     }
 
     function resetDeck() {
@@ -1350,6 +1370,22 @@
 
     function roundUntouched() {
       return learned.length === 0 && toReview.length === 0 && queue.length === sessionWords.length;
+    }
+
+    function sessionMissesPriority() {
+      if (!sessionWords.length || !deckWords.length) return false;
+      const selected = new Set(sessionWords.map((item) => VocabImport.wordKey(item.word)));
+      const scoreOf = (item) => {
+        const score = Number(item && item.reviewCount);
+        return Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
+      };
+      const byKey = new Map(deckWords.map((item) => [VocabImport.wordKey(item.word), scoreOf(item)]));
+      let lowest = Infinity;
+      selected.forEach((key) => {
+        lowest = Math.min(lowest, byKey.has(key) ? byKey.get(key) : 0);
+      });
+      if (!Number.isFinite(lowest)) return false;
+      return deckWords.some((item) => !selected.has(VocabImport.wordKey(item.word)) && scoreOf(item) > lowest);
     }
 
     function absorbAddedWords(added) {
@@ -1532,6 +1568,7 @@
       barFill.style.width = total ? `${((learnedCount + reviewCount) / total) * 100}%` : "0%";
 
       if (!queue.length) {
+        commitFinishedRound();
         coachStep = -1;
         coach.hidden = true;
         coach.classList.remove("is-info", "is-reveal");
@@ -1859,6 +1896,10 @@
         if (added.length) {
           syncQueuesFromDeck();
           absorbAddedWords(added);
+          return;
+        }
+        if (event.counts && roundUntouched() && sessionMissesPriority()) {
+          beginRound();
           return;
         }
         if (!event.refresh) return;

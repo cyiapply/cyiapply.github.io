@@ -457,14 +457,86 @@ function wordKey(word) {
   return String(word || "").trim().toLowerCase();
 }
 
+function normalizeReviewCount(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.floor(number);
+}
+
+function parseReviewCountCell(value) {
+  if (value == null) return null;
+  const text = String(value).trim();
+  if (!text || !/^\d+(\.\d+)?$/.test(text)) return null;
+  return normalizeReviewCount(text);
+}
+
+function nextReviewCount(current, known) {
+  const count = normalizeReviewCount(current);
+  if (known) return count > 0 ? count - 1 : 0;
+  return count + 1;
+}
+
+function pickByReviewCount(words, count) {
+  const list = Array.isArray(words) ? words : [];
+  const limit = Math.max(0, Math.min(Number(count) || 0, list.length));
+  const buckets = new Map();
+  list.forEach((item) => {
+    const score = normalizeReviewCount(item && item.reviewCount);
+    if (!buckets.has(score)) buckets.set(score, []);
+    buckets.get(score).push(item);
+  });
+  const picked = [];
+  Array.from(buckets.keys()).sort((left, right) => right - left).forEach((score) => {
+    if (picked.length >= limit) return;
+    const bucket = buckets.get(score).slice();
+    for (let index = bucket.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(Math.random() * (index + 1));
+      const current = bucket[index];
+      bucket[index] = bucket[swap];
+      bucket[swap] = current;
+    }
+    picked.push(...bucket.slice(0, limit - picked.length));
+  });
+  for (let index = picked.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    const current = picked[index];
+    picked[index] = picked[swap];
+    picked[swap] = current;
+  }
+  return picked;
+}
+
+function reviewStateKey(email) {
+  return `${REVIEW_COUNT_PREFIX}${email || ""}`;
+}
+
+function readReviewState(email) {
+  const saved = readJson(reviewStateKey(email), {});
+  return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+}
+
+function writeReviewState(email, state) {
+  try {
+    localStorage.setItem(reviewStateKey(email), JSON.stringify(state || {}));
+  } catch (error) { /* 登入後仍會把待複習次數寫進試算表。 */ }
+}
+
+function normalizeSheetRow(row) {
+  const next = (row || []).slice(0, SHEET_HEADERS.length);
+  while (next.length < SHEET_HEADERS.length) next.push("");
+  return next;
+}
+
 
 const WORD_STORAGE_PREFIX = "owen-vocab-import";
 const SHEET_MAP_KEY = "owen-vocab-sheet-ids";
+const REVIEW_COUNT_PREFIX = "owen-vocab-review-counts:";
 const LEGACY_WORD_KEY = "owen-vocab-import";
 const LEGACY_SHEET_ID_KEY = "owen-vocab-sheet-id";
 const GOOGLE_CLIENT_ID = "50764895625-tia82ub3ggkufij8cs7pbmlti51b3uav.apps.googleusercontent.com";
 const SHEET_SCOPE = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email";
-const SHEET_HEADERS = ["單字", "英式音標", "美式音標", "中文", "例句", "例句翻譯", "更新時間"];
+const SHEET_HEADERS = ["單字", "英式音標", "美式音標", "中文", "例句", "例句翻譯", "更新時間", "待複習次數"];
+const SHEET_VALUE_RANGE = "單字!A:H";
 
 let accessToken = "";
 let tokenExpiresAt = 0;
@@ -529,7 +601,7 @@ function readWordList(key) {
 }
 
 function sheetRecord(item) {
-  return {
+  const record = {
     word: item.word,
     phoneticUk: item.phoneticUk || "",
     phoneticUs: item.phoneticUs || "",
@@ -537,6 +609,11 @@ function sheetRecord(item) {
     example: item.example || "",
     exampleZh: item.exampleZh || ""
   };
+  if (item && Object.prototype.hasOwnProperty.call(item, "reviewCount")) {
+    const count = parseReviewCountCell(item.reviewCount);
+    if (count != null) record.reviewCount = count;
+  }
+  return record;
 }
 
 function sheetStamp() {
@@ -563,6 +640,9 @@ function mergeSheetRows(existingRows, records, now) {
     const key = wordKey(record.word);
     if (!key) return;
     const current = index.has(key) ? rows[index.get(key)] : null;
+    const keptCount = Object.prototype.hasOwnProperty.call(record, "reviewCount")
+      ? record.reviewCount
+      : parseReviewCountCell(current && current[7]);
     const next = [
       record.word,
       record.phoneticUk || (current && current[1]) || "",
@@ -570,7 +650,8 @@ function mergeSheetRows(existingRows, records, now) {
       record.meaning || (current && current[3]) || "",
       record.example || (current && current[4]) || "",
       record.exampleZh || (current && current[5]) || "",
-      now
+      now,
+      keptCount == null ? 0 : keptCount
     ];
     if (current) rows[index.get(key)] = next;
     else {
@@ -578,6 +659,7 @@ function mergeSheetRows(existingRows, records, now) {
       rows.push(next);
     }
   });
+  for (let position = 1; position < rows.length; position += 1) rows[position] = normalizeSheetRow(rows[position]);
   return rows;
 }
 
@@ -593,7 +675,8 @@ function rowsToRecords(rows) {
     phoneticUs: String(row[2] || ""),
     meaning: String(row[3] || ""),
     example: String(row[4] || ""),
-    exampleZh: String(row[5] || "")
+    exampleZh: String(row[5] || ""),
+    reviewCount: parseReviewCountCell(row[7])
   }));
 }
 
@@ -870,7 +953,7 @@ async function ensureSpreadsheet(create) {
 }
 
 async function readSheetRows(spreadsheetId) {
-  const data = await sheetApi(`/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent("單字!A:G")}`);
+  const data = await sheetApi(`/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(SHEET_VALUE_RANGE)}`);
   return data.values || [];
 }
 
@@ -887,13 +970,21 @@ async function ensureVocabSheet(spreadsheetId) {
   }
 }
 
-async function saveRecordsToSheet(records) {
+let sheetWriteChain = Promise.resolve();
+
+function enqueueSheetWrite(task) {
+  const run = sheetWriteChain.then(task, task);
+  sheetWriteChain = run.then(() => {}, () => {});
+  return run;
+}
+
+async function writeRecordsToSheet(records) {
   if (!records || !records.length) return null;
   const sheet = await ensureSpreadsheet(true);
   const rows = await ensureVocabSheet(sheet.id);
   const merged = mergeSheetRows(rows, records, sheetStamp());
-  const range = `單字!A1:G${merged.length}`;
-  await sheetApi(`/spreadsheets/${encodeURIComponent(sheet.id)}/values/${encodeURIComponent("單字!A:G")}:clear`, {
+  const range = `單字!A1:H${merged.length}`;
+  await sheetApi(`/spreadsheets/${encodeURIComponent(sheet.id)}/values/${encodeURIComponent(SHEET_VALUE_RANGE)}:clear`, {
     method: "POST",
     body: "{}"
   });
@@ -908,6 +999,10 @@ async function saveRecordsToSheet(records) {
   };
 }
 
+function saveRecordsToSheet(records) {
+  return enqueueSheetWrite(() => writeRecordsToSheet(records));
+}
+
 function readImportedWords(email) {
   if (!email) return [];
   return readWordList(wordStorageKey(email));
@@ -919,6 +1014,62 @@ function readLegacyWords() {
 
 function saveImportedWords(email, importedWords) {
   localStorage.setItem(wordStorageKey(email), `${JSON.stringify(importedWords, null, 2)}\n`);
+}
+
+function claimGuestReviewCounts(email) {
+  if (!email) return;
+  const guest = readReviewState("");
+  const guestKeys = Object.keys(guest);
+  if (!guestKeys.length) return;
+  const own = readReviewState(email);
+  guestKeys.forEach((key) => {
+    const guestEntry = guest[key];
+    const ownEntry = own[key];
+    if (ownEntry && ownEntry.pending && !(guestEntry && guestEntry.pending)) return;
+    if (ownEntry && !(guestEntry && guestEntry.pending)) return;
+    own[key] = {
+      count: normalizeReviewCount(guestEntry && guestEntry.count),
+      pending: Boolean(guestEntry && guestEntry.pending)
+    };
+  });
+  writeReviewState(email, own);
+  writeReviewState("", {});
+}
+
+function applyStoredReviewCounts(words) {
+  const state = readReviewState(accountEmail);
+  words.forEach((item) => {
+    const entry = state[wordKey(item.word)];
+    if (entry) item.reviewCount = normalizeReviewCount(entry.count);
+    else if (!Number.isFinite(Number(item.reviewCount))) item.reviewCount = 0;
+  });
+}
+
+function adoptSheetReviewCounts(words, records) {
+  const state = readReviewState(accountEmail);
+  const byKey = new Map(words.map((item) => [wordKey(item.word), item]));
+  let changed = false;
+  (records || []).forEach((record) => {
+    const count = parseReviewCountCell(record && record.reviewCount);
+    if (count == null) return;
+    const key = wordKey(record.word);
+    if (!key || (state[key] && state[key].pending)) return;
+    const item = byKey.get(key);
+    if (item) item.reviewCount = count;
+    state[key] = { count, pending: false };
+    changed = true;
+  });
+  if (changed) writeReviewState(accountEmail, state);
+}
+
+function markReviewCountsSynced(items) {
+  const latest = readReviewState(accountEmail);
+  items.forEach((item) => {
+    const key = wordKey(item.word);
+    const entry = latest[key];
+    if (entry && entry.pending && entry.count === normalizeReviewCount(item.reviewCount)) entry.pending = false;
+  });
+  writeReviewState(accountEmail, latest);
 }
 
 function mergeRecords(deckWords, records) {
@@ -954,7 +1105,7 @@ function mergeRecords(deckWords, records) {
 function start(options) {
   const settings = options || {};
   const baseWords = Array.isArray(settings.baseWords) ? settings.baseWords : [];
-  const deckWords = baseWords.map((item) => ({ ...item }));
+  const deckWords = baseWords.map((item) => ({ ...item, reviewCount: normalizeReviewCount(item.reviewCount) }));
   let importedWords = [];
   let enrichToken = 0;
   const notify = typeof settings.onChange === "function" ? settings.onChange : function () {};
@@ -974,6 +1125,52 @@ function start(options) {
     if (!status) return;
     status.textContent = text;
   }
+
+  function flushReviewCounts(items, announce) {
+    const saving = (items || []).filter((item) => item && item.word);
+    if (!saving.length) return Promise.resolve();
+    if (!(accessToken && Date.now() < tokenExpiresAt)) {
+      if (announce) setStatus("這輪的待複習次數已更新。登入 Google 後會寫進試算表。");
+      return Promise.resolve();
+    }
+    return saveRecordsToSheet(saving).then(() => {
+      markReviewCountsSynced(saving);
+      if (announce) setStatus("這輪的待複習次數已寫進試算表。");
+    }).catch(() => {
+      if (announce) setStatus("這輪的待複習次數先存在這個瀏覽器，試算表稍後會再寫入。");
+    });
+  }
+
+  function applyReviewCounts(updates) {
+    const state = readReviewState(accountEmail);
+    const byKey = new Map(deckWords.map((item) => [wordKey(item.word), item]));
+    const changed = [];
+    (updates || []).forEach((update) => {
+      const key = wordKey(update && update.word);
+      if (!key) return;
+      const next = normalizeReviewCount(update.reviewCount);
+      const item = byKey.get(key);
+      const previous = state[key]
+        ? normalizeReviewCount(state[key].count)
+        : normalizeReviewCount(item && item.reviewCount);
+      if (item) item.reviewCount = next;
+      if (previous === next && !(state[key] && state[key].pending)) return;
+      state[key] = { count: next, pending: true };
+      changed.push(item || { word: update.word, reviewCount: next });
+    });
+    writeReviewState(accountEmail, state);
+    if (changed.length) flushReviewCounts(changed, true);
+  }
+
+  function pendingReviewItems() {
+    const state = readReviewState(accountEmail);
+    return deckWords.filter((item) => {
+      const entry = state[wordKey(item.word)];
+      return entry && entry.pending;
+    });
+  }
+
+  applyStoredReviewCounts(deckWords);
 
   function setGuideLock(locked) {
     if (!importButton) return;
@@ -1001,6 +1198,8 @@ function start(options) {
 
   async function loadAccountDeck() {
     const email = await ensureAccount();
+    claimGuestReviewCounts(email);
+    applyStoredReviewCounts(deckWords);
     const title = sheetTitle(email);
     const incoming = readImportedWords(email);
     let adoptedLegacyWords = false;
@@ -1018,7 +1217,11 @@ function start(options) {
       const records = rowsToRecords(await readSheetRows(sheet.id));
       remoteCount = records.length;
       added.push(...mergeRecords(deckWords, records));
+      adoptSheetReviewCounts(deckWords, records);
     }
+    applyStoredReviewCounts(deckWords);
+    const pending = pendingReviewItems();
+    if (pending.length) flushReviewCounts(pending, false);
     let stored = false;
     try { stored = rememberImported(); } catch (error) { stored = false; }
     if (adoptedLegacyWords && stored) {
@@ -1032,13 +1235,17 @@ function start(options) {
   function loadAccountDeckOnce() {
     if (!accountDeckPromise) {
       accountDeckPromise = loadAccountDeck().then((result) => {
-        if (result.added.length) notify({ added: result.added, refresh: false });
-        else if (result.remoteCount || result.localCount) notify({ added: [], refresh: true });
+        notify({
+          added: result.added,
+          refresh: result.added.length === 0 && Boolean(result.remoteCount || result.localCount),
+          counts: true
+        });
         if (result.remoteCount) setStatus(`已從「${result.title}」讀入 ${result.remoteCount} 筆。`);
         else if (!result.sheetId && !result.localCount) setStatus(`這個帳號還沒有單字卡。匯入後會建立「${result.title}」。`);
         return result;
       }).catch((error) => {
         accountDeckPromise = null;
+        notify({ added: [], refresh: false, counts: true });
         throw error;
       });
     }
@@ -1051,8 +1258,10 @@ function start(options) {
     if (!sheet.id) return 0;
     const records = rowsToRecords(await readSheetRows(sheet.id));
     const added = mergeRecords(deckWords, records);
+    adoptSheetReviewCounts(deckWords, records);
+    applyStoredReviewCounts(deckWords);
     try { rememberImported(); } catch (error) { /* 試算表仍是主要儲存。 */ }
-    notify({ added, refresh: added.length === 0 });
+    notify({ added, refresh: added.length === 0, counts: true });
     return records.length;
   }
 
@@ -1291,7 +1500,7 @@ function start(options) {
     rememberGuide(accountEmail);
   }
 
-  return { words: deckWords, releaseGuide, promptLogin };
+  return { words: deckWords, releaseGuide, promptLogin, applyReviewCounts };
 
   async function repairDeck() {
     const pending = deckWords.filter(isIncomplete);
@@ -1329,5 +1538,5 @@ function start(options) {
   }
 }
 
-root.VocabImport = { start, wordKey, exportFileName };
+root.VocabImport = { start, wordKey, exportFileName, nextReviewCount, pickByReviewCount };
 })(window);
